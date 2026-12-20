@@ -157,9 +157,15 @@ class UARTTSI:
         return self._transport.read_exact(self.align_word(size))[:size]
 
     def _write_bytes(self, address: int, data: bytes) -> None:
-        self._write_header(Command.WRITE, address, len(data))
-        padding = self.align_word(len(data)) - len(data)
-        self._transport.write_all(data + b"\xff" * padding)
+        start = address & ~(WORD_BYTES - 1)
+        end = address + len(data)
+        if start < address:
+            data = self._read_bytes(start, address - start) + data
+        if end % WORD_BYTES:
+            tail = end - end % WORD_BYTES
+            data += self._read_bytes(tail, WORD_BYTES)[end - tail :]
+        self._write_header(Command.WRITE, start, len(data))
+        self._transport.write_all(data)
 
     def close(self) -> None:
         """Close the transport; repeated calls have no effect."""

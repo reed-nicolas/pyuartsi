@@ -28,16 +28,26 @@ def test_align_word_rejects_negative_values() -> None:
         UARTTSI.align_word(-1)
 
 
-def test_write_bytes_encodes_header_and_padding() -> None:
-    transport = FakeTransport()
+@pytest.mark.parametrize(
+    ("address", "data", "memory", "start", "payload"),
+    [
+        (0x1234, b"abc", b"WXYZ", 0x1234, b"abcZ"),
+        (0x1233, b"ab", b"01234567", 0x1230, b"012ab567"),
+    ],
+)
+def test_write_bytes_keeps_bytes_around_partial_words(
+    address: int, data: bytes, memory: bytes, start: int, payload: bytes
+) -> None:
+    transport = FakeTransport(incoming=bytearray(memory))
     tsi = make_tsi(transport)
 
-    tsi.write_bytes(0x1234, b"abc")
+    tsi.write_bytes(address, data)
 
-    assert transport.writes == [
-        struct.pack("<IQQ", 1, 0x1234, 0),
-        b"abc\xff",
+    assert transport.writes[-2:] == [
+        struct.pack("<IQQ", 1, start, len(payload) // 4 - 1),
+        payload,
     ]
+    assert not transport.incoming
 
 
 def test_read_bytes_decodes_padded_response() -> None:

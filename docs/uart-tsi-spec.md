@@ -198,18 +198,13 @@ These rules apply to the fields:
 
 ### 5.1 Partial words
 
-The link carries whole words only. If a transfer is not a multiple of 4
-bytes, the host fills the last word:
+The link carries whole words only. If a transfer does not start and end on a
+word boundary, the host fills the partial words:
 
-- The testchipip C++ host reads each partial word, merges the new bytes, and
+- On a write, the host reads each partial word, merges the new bytes, and
   writes the word back. Memory outside the transfer does not change.
-- PyUARTSI pads the last word with `0xFF` bytes. The target writes these pad
-  bytes to memory.
 - On a read, the target returns whole words. The host discards the extra
   bytes.
-
-**Caution:** Write whole words when the bytes after the data must not change.
-PyUARTSI writes up to 3 pad bytes of `0xFF` after the data.
 
 ### 5.2 Example
 
@@ -486,7 +481,6 @@ The two reference hosts differ in these behaviors:
 | Behavior              | testchipip C++ host                                    | PyUARTSI                                                                                    |
 | --------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
 | Port check at open    | Waits 1 s. Stops if a byte arrives.                    | Discards the input and output buffers. No check.                                            |
-| Partial words         | Reads, merges, and writes back each partial word.      | Pads the last word with `0xFF`. Sends `addr` unchanged.                                     |
 | Cache flush           | Before every read and write, if `+cflush_addr` is set. | Before FESVR accesses and API calls with `flush_cache=True`, if the flush address is not 0. |
 | Default flush address | 0 (off)                                                | 0 (off)                                                                                     |
 | Chunk size            | 1024 B for all transfers                               | 1024 B for ELF loads (`chunk_size`). Other calls send one command per call.                 |

@@ -32,6 +32,8 @@ normalized `YYYY.M.D` form.
   programs put `fromhost` first.
 - `--fesvr` no longer clears `tohost` on start, which lost the first request of
   a running program.
+- Writes that start or end inside a word no longer change the other bytes of
+  that word. They used to fill the last word with `0xFF`.
 
 ### Removed
 
