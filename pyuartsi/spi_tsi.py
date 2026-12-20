@@ -1,9 +1,14 @@
 import struct
+import time
 from ctypes import *
 from .tsi import TSI, Command
 
 from pyftdi.ftdi import Ftdi
 from pyftdi.spi import *
+
+# Frames carry at most this much data, which the FPGA buffers whole (SPIToSerial maxBytes)
+MAX_BYTES = 4096
+
 
 class SPITSI(TSI):
     def list_devices():
@@ -37,21 +42,55 @@ class SPITSI(TSI):
         
         return struct.pack("<I", command) + struct.pack("<Q", addr) + struct.pack("<Q", tsi_size)
     
-    def _read_bytes(self, addr: int, size: int) -> bytes:
-        n_padding = self.align_word(size) - size
-        cmd = self._create_header(Command.read, addr, size)
-        readlen = size + n_padding + 16
+    def _clock(self, n: int, stop: bool) -> bytes:
+        data = self.spi.read(n, start=False, stop=stop)
+        if len(data) != n:
+            raise IOError(f'short SPI read, {len(data)} of {n} bytes, reset the FPGA')
+        return data
 
-        buffer = self.spi.exchange(cmd, readlen=readlen)
-        data_start_idx = buffer.index(0x88) + 1
-        return buffer[data_start_idx:data_start_idx+size]
+    def _transact(self, frame: bytes, size: int, timeout: float = 1.0) -> bytes:
+        """
+        Send one frame and return its reply, holding CS low throughout. The FPGA
+        answers every frame with 0x88 once it has the whole frame and reply.
+
+        Args:
+            frame (bytes): Header and any write data
+            size (int): Number of reply bytes, 0 for writes
+            timeout (float): Seconds to wait for 0x88; after a timeout reset the FPGA
+        """
+        done = False
+        try:
+            buffer = self.spi.exchange(frame, readlen=64, start=True, stop=False)
+            if len(buffer) != 64:
+                raise IOError(f'short SPI read, {len(buffer)} of 64 bytes, reset the FPGA')
+            deadline = time.monotonic() + timeout
+            while 0x88 not in buffer:
+                if time.monotonic() > deadline:
+                    raise TimeoutError('no SPI TSI reply, reset the FPGA')
+                buffer += self._clock(64, False)
+            data_start_idx = buffer.index(0x88) + 1
+            # The last read raises CS, so it clocks at least one byte
+            buffer += self._clock(max(data_start_idx + size - len(buffer), 1), True)
+            done = True
+            return bytes(buffer[data_start_idx:data_start_idx+size])
+        finally:
+            if not done:
+                try:
+                    self.spi.read(1, start=False, stop=True)
+                except Exception:
+                    pass  # keep the original error; the FPGA needs a reset anyway
+
+    def _read_bytes(self, addr: int, size: int) -> bytes:
+        data = b''
+        for off in range(0, size, MAX_BYTES):
+            n = min(MAX_BYTES, size - off)
+            cmd = self._create_header(Command.read, addr + off, n)
+            data += self._transact(cmd, self.align_word(n))[:n]
+        return data
 
     def _write_bytes(self, addr: int, data: bytes) -> None:
-        size = len(data)
-        n_padding = self.align_word(len(data)) - len(data)
-
-        cmd = self._create_header(Command.write, addr, size)
-        cmd += data
-        cmd += b'\xFF' * (n_padding + 2)
-
-        self.spi.exchange(cmd)
+        for off in range(0, len(data), MAX_BYTES):
+            chunk = data[off:off+MAX_BYTES]
+            n_padding = self.align_word(len(chunk)) - len(chunk)
+            cmd = self._create_header(Command.write, addr + off, len(chunk))
+            self._transact(cmd + chunk + b'\xFF' * n_padding, 0)
