@@ -45,7 +45,7 @@ class SPITSI(TSI):
     def _clock(self, n: int, stop: bool) -> bytes:
         data = self.spi.read(n, start=False, stop=stop)
         if len(data) != n:
-            raise IOError(f'short SPI read, {len(data)} of {n} bytes, reset the FPGA')
+            raise IOError(f'short SPI read, {len(data)} of {n} bytes')
         return data
 
     def _transact(self, frame: bytes, size: int, timeout: float = 1.0) -> bytes:
@@ -56,29 +56,33 @@ class SPITSI(TSI):
         Args:
             frame (bytes): Header and any write data
             size (int): Number of reply bytes, 0 for writes
-            timeout (float): Seconds to wait for 0x88; after a timeout reset the FPGA
+            timeout (float): Seconds to wait for 0x88
+
+        Any failure leaves the FPGA mid-frame, so the error says to reflash it.
         """
         done = False
         try:
             buffer = self.spi.exchange(frame, readlen=64, start=True, stop=False)
             if len(buffer) != 64:
-                raise IOError(f'short SPI read, {len(buffer)} of 64 bytes, reset the FPGA')
+                raise IOError(f'short SPI read, {len(buffer)} of 64 bytes')
             deadline = time.monotonic() + timeout
             while 0x88 not in buffer:
                 if time.monotonic() > deadline:
-                    raise TimeoutError('no SPI TSI reply, reset the FPGA')
+                    raise TimeoutError('no SPI TSI reply')
                 buffer += self._clock(64, False)
             data_start_idx = buffer.index(0x88) + 1
             # The last read raises CS, so it clocks at least one byte
             buffer += self._clock(max(data_start_idx + size - len(buffer), 1), True)
             done = True
             return bytes(buffer[data_start_idx:data_start_idx+size])
+        except Exception as e:
+            raise IOError(f'{e}, reflash the FPGA') from e
         finally:
             if not done:
                 try:
                     self.spi.read(1, start=False, stop=True)
                 except Exception:
-                    pass  # keep the original error; the FPGA needs a reset anyway
+                    pass  # keep the original error; the FPGA needs a reflash anyway
 
     def _read_bytes(self, addr: int, size: int) -> bytes:
         data = b''
