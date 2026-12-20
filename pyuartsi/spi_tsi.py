@@ -11,6 +11,8 @@ MAX_BYTES = 4096
 
 
 class SPITSI(TSI):
+    chunk_size = MAX_BYTES
+
     def list_devices():
         Ftdi.show_devices()
 

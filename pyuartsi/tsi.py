@@ -16,6 +16,8 @@ class Command:
     write = 1
 
 class TSI():
+    chunk_size = 1024
+
     @staticmethod
     def align_word(addr: int) -> int:
         """
@@ -162,7 +164,7 @@ class TSI():
 
                     data = section.data()
 
-                    chunk_size = 1024
+                    chunk_size = self.chunk_size
 
                     print("loading section {0} of size {1} at {2:#x}".format(
                         section.name, len(data), section.header["sh_addr"]))
